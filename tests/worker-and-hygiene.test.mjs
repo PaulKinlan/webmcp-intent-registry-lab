@@ -253,7 +253,7 @@ describe("DOM, SVG, CSP, embed, dark-mode, lockfile, and tone hygiene", () => {
     assert.ok(figureMatch, "Expected <figure class=\"diagram-card\"");
     assert.equal(/<text\b/i.test(figureMatch[0]), false, "Diagram must not use <text> inside <svg>");
     assert.match(css, /container:\s*arch-diagram\s*\/\s*inline-size/);
-    assert.match(css, /@container\s+arch-diagram\s*\(min-width:\s*880px\)/);
+    assert.match(css, /@container\s+arch-diagram\s*\(min-width:\s*960px\)/);
     assert.match(css, /--paper:\s*#1c1a17/);
     assert.match(css, /\[data-embed="1"\]/);
     assert.match(appJs, /aifocus:lab-height/);

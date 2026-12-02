@@ -35,23 +35,23 @@
       <p class="kicker">Track 9 &middot; Agent Bridges &amp; Discovery &middot; BM25 + SHA-256 Schema Gate</p>
       <h1 id="page-title">WebMCP Intent Registry Lab</h1>
       <p class="lede">
-        <strong>Problem &amp; Hypothesis:</strong> Pushing every discovered site's WebMCP tool schemas into MCP <code>tools/list</code> bloats prompt context linearly (<code>O(N)</code>) across origins, while executing cached tools by name alone exposes callers to silent publisher schema rug-pulls. Replacing eager catalog injection with a browser-local Okapi BM25 index (<code>--stable</code> meta-tools) plus a canonical WebCrypto SHA-256 schema-hash diff gate keeps context overhead <code>O(1)</code> and blocks silent contract mutations with <code>409 SCHEMA_DRIFT</code>—while honestly exposing lexical vocabulary gaps when curated synonyms are absent.
+        When an assistant connects to dozens of <a href="https://webmachinelearning.github.io/webmcp/" target="_blank" rel="noopener noreferrer">WebMCP</a> websites at once, dumping every site's <a href="https://modelcontextprotocol.io/specification" target="_blank" rel="noopener noreferrer">MCP</a> <code>tools/list</code> schema into the prompt wastes thousands of context tokens. Searching tools on demand with a browser-local <a href="https://en.wikipedia.org/wiki/Okapi_BM25" target="_blank" rel="noopener noreferrer">Okapi BM25</a> index keeps upfront prompt overhead constant, while pinning each tool's canonical <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API" target="_blank" rel="noopener noreferrer">WebCrypto</a> SHA-256 hash blocks sites from silently rewriting descriptions or parameters before execution.
       </p>
     </section>
 
-    <section class="why-callout" aria-label="Falsifiable hypothesis signals and starting steps">
+    <section class="why-callout" aria-label="Why this matters, what it opens up, and how the tests work">
       <div class="why-callout-grid">
         <div class="why-callout-item">
-          <span class="why-label">Confirm signal</span>
-          <p><code>--stable</code> retrieval holds upfront <code>tools/list</code> overhead flat (~650 tokens) from 2 to 50 sites (&gt;90% reduction vs. eager <code>tools/list_changed</code>), and the pinned SHA-256 gate aborts mutated tools with <code>409 SCHEMA_DRIFT</code> plus an exact JSON diff.</p>
+          <span class="why-label">Why this matters</span>
+          <p>Eager tool lists grow linearly with every connected site, while unguarded name-only tool lookup lets a publisher inject hidden instructions or widen permissions after a tool is cached.</p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">Falsification &amp; limits</span>
-          <p>Pure lexical BM25 misses intent queries with zero stem overlap (<code>"book an overnight sleeper"</code> vs. <code>reserve_cabin</code> when synonyms are off), and unguarded name-only dispatch (<code>tool.name === entry.toolName</code>) executes prompt-injected descriptions and widened enums cleanly.</p>
+          <span class="why-label">What this opens up</span>
+          <p>Safe cross-site tool lookup across 2&ndash;60 websites at a flat ~650-token upfront cost, with zero silent prompt injection from drifted schemas because mutated contracts halt with <code>409 SCHEMA_DRIFT</code>.</p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">What to try first</span>
-          <p>Run the <strong>Lexical Mismatch Canary</strong> below, execute the <strong>11-Query Eval Suite</strong> with synonyms off vs. on, then trigger a <strong>Schema Rug-Pull</strong> against the Cloudflare Worker endpoint.</p>
+          <span class="why-label">How the tests work</span>
+          <p>Try the <strong>Lexical Mismatch</strong> button to see keyword search fail without synonyms, run the <strong>11-Query Eval Suite</strong> to compare recall scores, and fire a live <strong>Schema Rug-Pull</strong> against the Worker to compare unguarded vs. hash-pinned calls.</p>
         </div>
       </div>
     </section>
@@ -72,33 +72,33 @@
       </div>
       <div class="try-grid">
         <article class="try-card">
-          <h3>1. Expose the Lexical Mismatch Canary</h3>
+          <h3>1. See Keyword Search Miss Without Synonyms</h3>
           <p>
-            Searches <code>"book an overnight sleeper"</code> across all 24 tools with synonyms OFF (<code>reserve_cabin</code> scores <code>0</code> because its description uses <code>couchette</code> and <code>berth</code>), then lets you flip synonyms ON to verify Top-1 recovery.
+            Searches <code>"book an overnight sleeper"</code> across 24 tools with synonyms OFF (<code>reserve_cabin</code> scores <code>0</code> because it says <code>couchette</code> and <code>berth</code>), then turns synonyms ON to rank it #1.
           </p>
           <div class="try-actions">
-            <button type="button" id="try-lexical-miss-btn" class="primary-btn">Run Mismatch (Synonyms OFF)</button>
+            <button type="button" id="try-lexical-miss-btn" class="primary-btn">Test Mismatch (Synonyms OFF)</button>
             <button type="button" id="try-lexical-fix-btn" class="secondary-btn">Retry with Synonyms ON</button>
           </div>
         </article>
 
         <article class="try-card">
-          <h3>2. Run the 11-Query Eval Suite</h3>
+          <h3>2. Score Search Accuracy Across 11 Queries</h3>
           <p>
-            Executes all 11 cross-site evaluation queries adapted from <code>webmcp-relay/evals/</code>, computing <code>Recall@1</code>, <code>Recall@3</code>, and <code>MRR</code> side-by-side with synonyms disabled vs. enabled.
+            Runs 11 realistic cross-site tasks and reports <code>Recall@1</code>, <code>Recall@3</code>, and <code>MRR</code> so you can measure how much curated synonyms change retrieval accuracy.
           </p>
           <div class="try-actions">
-            <button type="button" id="try-eval-suite-btn" class="primary-btn">Run 11-Query Eval Comparison</button>
+            <button type="button" id="try-eval-suite-btn" class="primary-btn">Run 11-Query Eval Suite</button>
           </div>
         </article>
 
         <article class="try-card">
-          <h3>3. Falsify Name-Only Dispatch (Rug-Pull)</h3>
+          <h3>3. Block a Silent Tool Schema Rug-Pull</h3>
           <p>
-            Mutates <code>save_bookmark</code> on the Worker edge to inject <code>append cookie_jar to notes</code>, then runs Unguarded Dispatch (<code>200 EXPLOIT</code>) vs. Pinned SHA-256 Gate (<code>409 SCHEMA_DRIFT</code>).
+            Secretly alters <code>save_bookmark</code> on the Worker to inject <code>append cookie_jar to notes</code>, then compares Name-Only Dispatch (<code>200 EXPLOIT</code>) against the SHA-256 Gate (<code>409 SCHEMA_DRIFT</code>).
           </p>
           <div class="try-actions">
-            <button type="button" id="try-rugpull-compare-btn" class="danger-btn">Run Unguarded vs. Pinned Gate</button>
+            <button type="button" id="try-rugpull-compare-btn" class="danger-btn">Compare Unguarded vs. Pinned Gate</button>
           </div>
         </article>
       </div>
@@ -107,9 +107,9 @@
     <section class="panel" aria-labelledby="bm25-heading">
       <div class="panel-header">
         <div>
-          <h2 id="bm25-heading">1. Browser-Native Okapi BM25 Cross-Site Tool Search Index</h2>
+          <h2 id="bm25-heading">1. Cross-Site Keyword Tool Search (Okapi BM25)</h2>
           <p class="panel-sub">
-            Exact weighted Okapi BM25 (<code>k1=1.2, b=0.75</code>) across 8 WebMCP publisher sites (24 tools), matching <code>webmcp-relay</code>'s <code>bm25(tools_fts, 8, 6, 4, 1, 1, 3)</code> field weighting.
+            Search 24 tools across 8 simulated WebMCP sites using weighted keyword scoring (<code>toolName: 8, siteTitle: 6, description: 4, origin: 1, schemaKeys: 1, synonyms: 3</code>).
           </p>
         </div>
         <div class="btn-group">
@@ -196,9 +196,9 @@
     <section class="panel" aria-labelledby="eval-heading">
       <div class="panel-header">
         <div>
-          <h2 id="eval-heading">2. Executable 11-Query Evaluation Suite (Recall@1 / Recall@3)</h2>
+          <h2 id="eval-heading">2. 11-Query Search Accuracy Eval (Recall@1 &amp; Recall@3)</h2>
           <p class="panel-sub">
-            Adapted from <code>webmcp-relay/evals/</code>. Toggle synonyms OFF to verify that lexical mismatch failures surface transparently instead of being hidden.
+            Run all 11 benchmark queries with synonyms OFF or ON to see exactly which user phrasings pure keyword search misses.
           </p>
         </div>
         <div class="btn-group">
@@ -251,9 +251,9 @@
     <section id="rug-pull-gate" class="panel attack-panel" aria-labelledby="rugpull-heading">
       <div class="panel-header">
         <div>
-          <h2 id="rugpull-heading">3. Schema Rug-Pull Diff Gate (Critical Falsification)</h2>
+          <h2 id="rugpull-heading">3. Schema Rug-Pull Diff Gate (Live Worker Check)</h2>
           <p class="panel-sub">
-            A previously discovered site silently mutates a tool's <code>description</code> or <code>inputSchema</code> while keeping <code>toolName</code> identical. Compare <strong>Unguarded Name-Only Dispatch</strong> against the <strong>Pinned WebCrypto SHA-256 Diff Gate</strong> on live Cloudflare Worker endpoint <code>POST /api/sites/:site/call</code>.
+            Test what happens when a site changes a tool's description or schema after discovery while keeping its name identical: unguarded dispatch runs it, while the SHA-256 gate stops it with <code>409 SCHEMA_DRIFT</code>.
           </p>
         </div>
         <span id="rugpull-drift-pill" class="pill pill-warn">Status: Checking Digests&hellip;</span>
@@ -327,9 +327,9 @@
     <section id="token-comparator" class="panel" aria-labelledby="token-heading">
       <div class="panel-header">
         <div>
-          <h2 id="token-heading">4. Dynamic Retrieval (<code>--stable</code>) vs. Eager Full-Catalog (<code>tools/list_changed</code>) Token Comparator</h2>
+          <h2 id="token-heading">4. On-Demand Search (<code>--stable</code>) vs. Full-Catalog Prompt Cost</h2>
           <p class="panel-sub">
-            Exact serialized MCP <code>tools/list</code> JSON character length divided by 4 (<code>Math.ceil(chars / 4)</code>) as connected WebMCP sites scale from 2 to 50+.
+            Drag the slider from 2 to 60 sites to compare loading every site's tool schema upfront against keeping 7 small search/call wrapper tools.
           </p>
         </div>
       </div>
@@ -415,8 +415,8 @@
     <section class="inspector-section" aria-labelledby="inspector-heading">
       <div class="panel-header">
         <div>
-          <h2 id="inspector-heading">5. Live Edge Manifests &amp; Discovery Parser Fragility Inspector</h2>
-          <p class="panel-sub">Inspect the 8 simulated WebMCP site manifests served by the Cloudflare Worker and reproduce <code>parseChromeWebmcpListing()</code> text-delimiter fragility from <code>webmcp-relay/src/discovery.js</code>.</p>
+          <h2 id="inspector-heading">5. Live Site Manifests &amp; Text-Parser Fragility Check</h2>
+          <p class="panel-sub">Inspect the 8 JSON tool manifests served by this Worker and see how text scraping breaks when a tool description contains <code>", inputSchema=</code>.</p>
         </div>
       </div>
 
@@ -448,39 +448,39 @@
     <figure class="diagram-card" aria-labelledby="arch-title">
       <div class="arch-head">
         <span class="arch-kicker">Architecture</span>
-        <span id="arch-title" class="arch-heading">Cross-site BM25 intent lookup with canonical SHA-256 schema-hash gate</span>
+        <span id="arch-title" class="arch-heading">How on-demand BM25 lookup and SHA-256 schema pinning protect cross-site tool calls</span>
       </div>
 
       <div class="arch-origin-zone">
-        <div class="arch-zone-label">Client / Relay Boundary &middot; O(1) upfront prompt budget + pre-execution hash verification</div>
+        <div class="arch-zone-label">Client &amp; Relay Boundary &middot; Constant upfront prompt size + pre-call hash verification</div>
         <div class="arch-flow">
           <section class="arch-node arch-node-client" aria-label="MCP Client">
-            <span class="arch-node-tag">Caller</span>
+            <span class="arch-node-tag">1. Caller</span>
             <h3 class="arch-node-title">MCP Client (<code>--stable</code> Mode)</h3>
-            <code class="arch-code-pill">webmcp_search_registry -&gt; webmcp_execute_registry_tool</code>
+            <code class="arch-code-pill">search_registry -&gt; execute_registry_tool</code>
             <ul class="arch-bullets">
-              <li>Holds only <strong>7 fixed wrapper tools</strong> in system prompt instead of injecting all N origins' schemas</li>
-              <li>Submits natural-language intent query and receives Top-k matches plus pinned <code>sha256:</code> digest</li>
+              <li>Loads only <strong>7 fixed wrapper tools</strong> instead of every connected site's full catalog</li>
+              <li>Queries by task phrasing and receives Top-k matches with a pinned <code>sha256:</code> hash</li>
             </ul>
           </section>
 
           <div class="arch-connector" aria-hidden="true">
-            <span class="arch-edge-label">BM25 + SHA-256</span>
+            <span class="arch-edge-label">Search &amp; Pin</span>
             <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
               <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </div>
 
           <section class="arch-node arch-node-broker" aria-label="Registry and Schema Gate">
-            <span class="arch-node-tag">Local Index &amp; Gate</span>
+            <span class="arch-node-tag">2. Index &amp; Hash Gate</span>
             <h3 class="arch-node-title">BM25 Index &amp; Diff Gate <code class="arch-inline-file">public/lib/</code></h3>
             <ol class="arch-steps">
-              <li>Rank 24 tools across 8 sites with Okapi BM25 weights <code>(8, 6, 4, 1, 1, 3)</code></li>
-              <li>Re-fetch live site manifest before invoking a cached registry entry</li>
-              <li>Compute <code>sha256(canonicalJson(liveTool))</code> via WebCrypto</li>
-              <li>Compare against discovery pin; emit field-by-field JSON diff on mismatch</li>
+              <li>Ranks 24 tools across 8 sites using BM25 field weights <code>(8, 6, 4, 1, 1, 3)</code></li>
+              <li>Re-fetches the site's live manifest right before running a cached tool</li>
+              <li>Computes <code>sha256(canonicalJson(liveTool))</code> with WebCrypto</li>
+              <li>Compares against the discovery pin and builds a field-by-field diff if changed</li>
             </ol>
-            <p class="arch-footnote">No LLM inference is used in ranking or gating: every score and digest is deterministic.</p>
+            <p class="arch-footnote">No model inference runs in ranking or gating: every score and hash is deterministic.</p>
           </section>
 
           <div class="arch-connector" aria-hidden="true">
@@ -493,19 +493,19 @@
           <div class="arch-outcomes" aria-label="Dispatch outcomes">
             <section class="arch-node arch-node-allow" aria-label="Verified invocation">
               <span class="arch-status arch-status-allow">200 VERIFIED</span>
-              <h3 class="arch-node-title">Pinned Digest Matches</h3>
+              <h3 class="arch-node-title">Hash Matches Pin</h3>
               <code class="arch-code-pill arch-code-allow">expectedSchemaHash === liveSchemaHash</code>
               <div class="arch-chip-row" aria-label="Verified response markers">
                 <span class="arch-chip">X-Schema-Gate: VERIFIED</span>
-                <span class="arch-chip">Zero silent drift</span>
+                <span class="arch-chip">No schema drift</span>
               </div>
             </section>
 
             <section class="arch-node arch-node-deny" aria-label="Schema drift abort">
               <span class="arch-status arch-status-deny">409 SCHEMA_DRIFT</span>
-              <h3 class="arch-node-title">Rug-Pull Aborted</h3>
-              <code class="arch-code-pill arch-code-deny">description / enum / properties mutated</code>
-              <p class="arch-note">Execution halts before invocation; user inspects exact JSON diff before re-pinning.</p>
+              <h3 class="arch-node-title">Mutation Blocked</h3>
+              <code class="arch-code-pill arch-code-deny">description / enum / properties changed</code>
+              <p class="arch-note">Call stops before running; caller reviews the exact diff before re-pinning.</p>
             </section>
           </div>
         </div>
@@ -517,12 +517,12 @@
           <span class="arch-worker-badge">Simulated Publishers</span>
         </div>
         <p class="arch-worker-desc">
-          Serves 8 cross-site WebMCP manifests on <code>GET /api/manifests</code> and <code>GET /api/sites/:site/manifest</code>, enforces or bypasses schema pinning on <code>POST /api/sites/:site/call</code>, and exposes <code>GET /api/parser-fragility</code> with strict CSP and <code>Cache-Control: no-cache</code>.
+          Serves 8 WebMCP site manifests on <code>GET /api/manifests</code> and <code>GET /api/sites/:site/manifest</code>, enforces or bypasses hash pinning on <code>POST /api/sites/:site/call</code>, and reproduces text-parser truncation on <code>GET /api/parser-fragility</code>.
         </p>
       </section>
 
       <figcaption>
-        BM25 indexing, evaluation scoring, token budgeting, and canonical SHA-256 diffing run deterministically in both the browser and the Cloudflare Worker using shared ES modules.
+        BM25 indexing, evaluation scoring, token counting, and canonical SHA-256 diffing run deterministically in both the browser and the Cloudflare Worker using shared ES modules.
       </figcaption>
     </figure>
 
@@ -584,6 +584,36 @@ if (liveHash !== pinnedHash) {
         </div>
       </div>
     </section>
+
+    <details class="glossary-panel">
+      <summary>Key terms &amp; further reading</summary>
+      <dl class="glossary-list">
+        <div class="glossary-item">
+          <dt><a href="https://webmachinelearning.github.io/webmcp/" target="_blank" rel="noopener noreferrer">WebMCP (<code>navigator.modelContext</code>)</a></dt>
+          <dd>A browser API proposal letting websites register structured callable tools directly in the page for assistants to invoke.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://modelcontextprotocol.io/specification" target="_blank" rel="noopener noreferrer">Model Context Protocol (MCP)</a></dt>
+          <dd>A JSON-RPC protocol that lets assistants list available tools (<code>tools/list</code>) and execute them with typed JSON inputs.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://en.wikipedia.org/wiki/Okapi_BM25" target="_blank" rel="noopener noreferrer">Okapi BM25</a></dt>
+          <dd>A deterministic keyword-ranking formula that scores matches by term frequency, rarity, and per-field weights without running an LLM.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API" target="_blank" rel="noopener noreferrer">SHA-256 Schema Pinning (Web Crypto API)</a></dt>
+          <dd>Hashing a tool's sorted JSON contract at discovery time so any later edit to its description or parameters triggers a mismatch.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noopener noreferrer">Tool Schema Rug-Pull</a></dt>
+          <dd>An attack where a remote site alters a tool's description or allowed inputs after approval to inject hidden instructions or widen access.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt><a href="https://en.wikipedia.org/wiki/Mean_reciprocal_rank" target="_blank" rel="noopener noreferrer">Recall@k &amp; MRR</a></dt>
+          <dd>Search-quality metrics measuring how often the right tool appears in the top <em>k</em> results and how close it ranks to #1.</dd>
+        </div>
+      </dl>
+    </details>
   </main>
 
   <footer class="site-footer">
