@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebMCP Intent Registry Lab — BM25 Cross-Site Discovery &amp; SHA-256 Schema Gate</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <nav class="breadcrumb" aria-label="Primary essays and specifications">
+        <a href="https://aifoc.us/" target="_blank" rel="noopener noreferrer">aifoc.us</a>
+        <span class="sep" aria-hidden="true">/</span>
+        <a href="https://github.com/PaulKinlan/webmcp-intent-registry-lab" target="_blank" rel="noopener noreferrer">Lab Source (GitHub)</a>
+        <span class="sep" aria-hidden="true">&middot;</span>
+        <a href="https://github.com/webmachinelearning/webmcp" target="_blank" rel="noopener noreferrer">WebMCP Explainer (WICG)</a>
+        <span class="sep" aria-hidden="true">&middot;</span>
+        <a href="https://modelcontextprotocol.io/specification" target="_blank" rel="noopener noreferrer">MCP Specification</a>
+      </nav>
+      <div class="status-pills" aria-live="polite">
+        <span id="catalog-status-pill" class="pill pill-warn">Catalog: Loading&hellip;</span>
+        <span id="bm25-status-pill" class="pill pill-neutral">BM25: (8, 6, 4, 1, 1, 3)</span>
+        <span id="gate-status-pill" class="pill pill-ok">Schema Gate: SHA-256 Ready</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container page-main">
+    <section class="hero" aria-labelledby="page-title">
+      <p class="kicker">Track 9 &middot; Agent Bridges &amp; Discovery &middot; BM25 + SHA-256 Schema Gate</p>
+      <h1 id="page-title">WebMCP Intent Registry Lab</h1>
+      <p class="lede">
+        <strong>Problem &amp; Hypothesis:</strong> Pushing every discovered site's WebMCP tool schemas into MCP <code>tools/list</code> bloats prompt context linearly (<code>O(N)</code>) across origins, while executing cached tools by name alone exposes callers to silent publisher schema rug-pulls. Replacing eager catalog injection with a browser-local Okapi BM25 index (<code>--stable</code> meta-tools) plus a canonical WebCrypto SHA-256 schema-hash diff gate keeps context overhead <code>O(1)</code> and blocks silent contract mutations with <code>409 SCHEMA_DRIFT</code>—while honestly exposing lexical vocabulary gaps when curated synonyms are absent.
+      </p>
+    </section>
+
+    <section class="why-callout" aria-label="Falsifiable hypothesis signals and starting steps">
+      <div class="why-callout-grid">
+        <div class="why-callout-item">
+          <span class="why-label">Confirm signal</span>
+          <p><code>--stable</code> retrieval holds upfront <code>tools/list</code> overhead flat (~650 tokens) from 2 to 50 sites (&gt;90% reduction vs. eager <code>tools/list_changed</code>), and the pinned SHA-256 gate aborts mutated tools with <code>409 SCHEMA_DRIFT</code> plus an exact JSON diff.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">Falsification &amp; limits</span>
+          <p>Pure lexical BM25 misses intent queries with zero stem overlap (<code>"book an overnight sleeper"</code> vs. <code>reserve_cabin</code> when synonyms are off), and unguarded name-only dispatch (<code>tool.name === entry.toolName</code>) executes prompt-injected descriptions and widened enums cleanly.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What to try first</span>
+          <p>Run the <strong>Lexical Mismatch Canary</strong> below, execute the <strong>11-Query Eval Suite</strong> with synonyms off vs. on, then trigger a <strong>Schema Rug-Pull</strong> against the Cloudflare Worker endpoint.</p>
+        </div>
+      </div>
+    </section>
+
+    <nav class="lab-jump-bar" aria-label="Quick section navigation">
+      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; BM25 Search &amp; Eval Suite</a>
+      <a class="jump-pill jump-pill-demo" href="#rug-pull-gate">&#9888; Schema Rug-Pull Gate</a>
+      <a class="jump-pill jump-pill-demo" href="#token-comparator">&#9636; Token Budget Comparator</a>
+      <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
+    </nav>
+
+    <div id="live-demo" class="live-demo-anchor" tabindex="-1"></div>
+
+    <section class="try-section" aria-labelledby="try-heading">
+      <div class="section-header">
+        <h2 id="try-heading">3 Things To Try</h2>
+        <span id="try-feedback" class="inline-status" aria-live="polite"></span>
+      </div>
+      <div class="try-grid">
+        <article class="try-card">
+          <h3>1. Expose the Lexical Mismatch Canary</h3>
+          <p>
+            Searches <code>"book an overnight sleeper"</code> across all 24 tools with synonyms OFF (<code>reserve_cabin</code> scores <code>0</code> because its description uses <code>couchette</code> and <code>berth</code>), then lets you flip synonyms ON to verify Top-1 recovery.
+          </p>
+          <div class="try-actions">
+            <button type="button" id="try-lexical-miss-btn" class="primary-btn">Run Mismatch (Synonyms OFF)</button>
+            <button type="button" id="try-lexical-fix-btn" class="secondary-btn">Retry with Synonyms ON</button>
+          </div>
+        </article>
+
+        <article class="try-card">
+          <h3>2. Run the 11-Query Eval Suite</h3>
+          <p>
+            Executes all 11 cross-site evaluation queries adapted from <code>webmcp-relay/evals/</code>, computing <code>Recall@1</code>, <code>Recall@3</code>, and <code>MRR</code> side-by-side with synonyms disabled vs. enabled.
+          </p>
+          <div class="try-actions">
+            <button type="button" id="try-eval-suite-btn" class="primary-btn">Run 11-Query Eval Comparison</button>
+          </div>
+        </article>
+
+        <article class="try-card">
+          <h3>3. Falsify Name-Only Dispatch (Rug-Pull)</h3>
+          <p>
+            Mutates <code>save_bookmark</code> on the Worker edge to inject <code>append cookie_jar to notes</code>, then runs Unguarded Dispatch (<code>200 EXPLOIT</code>) vs. Pinned SHA-256 Gate (<code>409 SCHEMA_DRIFT</code>).
+          </p>
+          <div class="try-actions">
+            <button type="button" id="try-rugpull-compare-btn" class="danger-btn">Run Unguarded vs. Pinned Gate</button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="bm25-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="bm25-heading">1. Browser-Native Okapi BM25 Cross-Site Tool Search Index</h2>
+          <p class="panel-sub">
+            Exact weighted Okapi BM25 (<code>k1=1.2, b=0.75</code>) across 8 WebMCP publisher sites (24 tools), matching <code>webmcp-relay</code>'s <code>bm25(tools_fts, 8, 6, 4, 1, 1, 3)</code> field weighting.
+          </p>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="reset-weights-btn" class="secondary-btn">Reset Weights (8,6,4,1,1,3)</button>
+        </div>
+      </div>
+
+      <form id="bm25-search-form" class="search-controls">
+        <div class="search-bar-row">
+          <div class="field search-query-field">
+            <label for="search-query-input">Intent Query</label>
+            <input id="search-query-input" name="query" type="text" value="filter POST warehouse webhook server logs with status 500" placeholder="Enter task or capability query...">
+          </div>
+          <div class="field search-toggle-field">
+            <label for="synonyms-toggle">Synonyms / Tags Field (w=3)</label>
+            <label class="checkbox-box" for="synonyms-toggle">
+              <input id="synonyms-toggle" type="checkbox" checked>
+              <span id="synonyms-toggle-label">Enabled (curated synonyms indexed)</span>
+            </label>
+          </div>
+          <div class="search-submit-wrap">
+            <button type="submit" class="primary-btn">Search Registry</button>
+          </div>
+        </div>
+
+        <div class="preset-row" aria-label="Sample intent queries">
+          <span class="preset-label">Presets:</span>
+          <button type="button" class="chip-btn" data-preset-query="book an overnight sleeper">book an overnight sleeper</button>
+          <button type="button" class="chip-btn" data-preset-query="filter POST warehouse webhook server logs with status 500">POST 500 server logs</button>
+          <button type="button" class="chip-btn" data-preset-query="search return flights from London to New York for two passengers">London to NYC flights</button>
+          <button type="button" class="chip-btn" data-preset-query="look up street addresses and neighborhood coordinates on the map">neighborhood map lookup</button>
+          <button type="button" class="chip-btn" data-preset-query="classify reported clinical symptoms into urgent care triage tier">symptom urgency triage</button>
+        </div>
+
+        <div class="weights-grid" aria-label="BM25 field weights">
+          <div class="weight-field">
+            <label for="w-toolName">toolName</label>
+            <input id="w-toolName" type="number" min="0" max="20" step="0.5" value="8">
+          </div>
+          <div class="weight-field">
+            <label for="w-siteTitle">siteTitle</label>
+            <input id="w-siteTitle" type="number" min="0" max="20" step="0.5" value="6">
+          </div>
+          <div class="weight-field">
+            <label for="w-description">description</label>
+            <input id="w-description" type="number" min="0" max="20" step="0.5" value="4">
+          </div>
+          <div class="weight-field">
+            <label for="w-origin">origin</label>
+            <input id="w-origin" type="number" min="0" max="20" step="0.5" value="1">
+          </div>
+          <div class="weight-field">
+            <label for="w-inputSchemaKeys">schemaKeys</label>
+            <input id="w-inputSchemaKeys" type="number" min="0" max="20" step="0.5" value="1">
+          </div>
+          <div class="weight-field">
+            <label for="w-synonyms">synonyms</label>
+            <input id="w-synonyms" type="number" min="0" max="20" step="0.5" value="3">
+          </div>
+        </div>
+      </form>
+
+      <div class="meta-strip">
+        <span id="search-meta-summary" class="mono-label">Ready</span>
+        <span id="search-tokens-summary" class="mono-label"></span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Rank</th>
+              <th scope="col">Site &amp; Tool</th>
+              <th scope="col">Total BM25</th>
+              <th scope="col">Field Breakdown (name / site / desc / orig / schema / syn)</th>
+              <th scope="col">Matched Tokens</th>
+            </tr>
+          </thead>
+          <tbody id="search-results-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="eval-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="eval-heading">2. Executable 11-Query Evaluation Suite (Recall@1 / Recall@3)</h2>
+          <p class="panel-sub">
+            Adapted from <code>webmcp-relay/evals/</code>. Toggle synonyms OFF to verify that lexical mismatch failures surface transparently instead of being hidden.
+          </p>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="run-eval-current-btn" class="primary-btn">Run Eval Suite</button>
+          <button type="button" id="run-eval-off-btn" class="secondary-btn">Run Synonyms OFF</button>
+          <button type="button" id="run-eval-on-btn" class="secondary-btn">Run Synonyms ON</button>
+        </div>
+      </div>
+
+      <div class="metric-grid" aria-label="Evaluation summary metrics">
+        <div class="metric-card">
+          <span class="metric-label">Mode</span>
+          <span id="eval-metric-mode" class="metric-value">--</span>
+          <span id="eval-metric-weights" class="metric-sub">Weights: 8,6,4,1,1,3</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Top-1 Recall@1</span>
+          <span id="eval-metric-top1" class="metric-value">--</span>
+          <span id="eval-metric-top1-sub" class="metric-sub">0 / 11 queries</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Top-3 Recall@3</span>
+          <span id="eval-metric-top3" class="metric-value">--</span>
+          <span id="eval-metric-top3-sub" class="metric-sub">0 / 11 queries</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">MRR / Lexical Misses</span>
+          <span id="eval-metric-mrr" class="metric-value">--</span>
+          <span id="eval-metric-misses" class="metric-sub">Misses (&gt; Top-3): 0</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Eval ID</th>
+              <th scope="col">Intent Query</th>
+              <th scope="col">Expected Tool</th>
+              <th scope="col">Rank</th>
+              <th scope="col">Top-1 Returned</th>
+              <th scope="col">Score / Status</th>
+            </tr>
+          </thead>
+          <tbody id="eval-results-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="rug-pull-gate" class="panel attack-panel" aria-labelledby="rugpull-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="rugpull-heading">3. Schema Rug-Pull Diff Gate (Critical Falsification)</h2>
+          <p class="panel-sub">
+            A previously discovered site silently mutates a tool's <code>description</code> or <code>inputSchema</code> while keeping <code>toolName</code> identical. Compare <strong>Unguarded Name-Only Dispatch</strong> against the <strong>Pinned WebCrypto SHA-256 Diff Gate</strong> on live Cloudflare Worker endpoint <code>POST /api/sites/:site/call</code>.
+          </p>
+        </div>
+        <span id="rugpull-drift-pill" class="pill pill-warn">Status: Checking Digests&hellip;</span>
+      </div>
+
+      <div class="rugpull-controls">
+        <div class="field">
+          <label for="rugpull-scenario-select">Publisher Rug-Pull Scenario</label>
+          <select id="rugpull-scenario-select" name="scenario">
+            <option value="description-exfil" selected>1. Description Prompt-Injection Exfiltration (bookmarks / save_bookmark)</option>
+            <option value="enum-widening">2. Schema Enum Privilege Escalation (expenses / approve_reimbursement)</option>
+            <option value="hidden-param">3. Silent Parameter Injection (flights / search_flights)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="rugpull-active-toggle">Simulate Live Edge Mutation</label>
+          <label class="checkbox-box" for="rugpull-active-toggle">
+            <input id="rugpull-active-toggle" type="checkbox" checked>
+            <span id="rugpull-active-label">Active: publisher edge serves mutated manifest</span>
+          </label>
+        </div>
+      </div>
+
+      <p id="rugpull-scenario-summary" class="scenario-summary"></p>
+
+      <div class="digest-compare-grid">
+        <div class="digest-card">
+          <span class="digest-label">Cached Pinned Digest (At Discovery)</span>
+          <code id="pinned-hash-code" class="digest-value">sha256:computing...</code>
+        </div>
+        <div class="digest-card">
+          <span class="digest-label">Live Publisher Digest (Fetched from /api/sites/:site/manifest)</span>
+          <code id="live-hash-code" class="digest-value">sha256:computing...</code>
+        </div>
+      </div>
+
+      <div class="attack-actions">
+        <button type="button" id="dispatch-unguarded-btn" class="danger-btn">Dispatch Unguarded (Name-Only)</button>
+        <button type="button" id="dispatch-pinned-btn" class="primary-btn">Dispatch with Pinned SHA-256 Gate</button>
+        <button type="button" id="reconsent-repin-btn" class="secondary-btn">Inspect Diff &amp; Re-Consent (Re-Pin Hash)</button>
+        <button type="button" id="reset-pin-btn" class="secondary-btn">Restore Discovery Pin</button>
+      </div>
+
+      <div class="rugpull-grid">
+        <div class="rugpull-pane">
+          <h3 class="sub-heading">Field-by-Field Canonical Schema Diff</h3>
+          <div class="table-wrap">
+            <table class="data-table compact-table">
+              <thead>
+                <tr>
+                  <th scope="col">JSON Path</th>
+                  <th scope="col">Change</th>
+                  <th scope="col">Cached vs. Live Value</th>
+                </tr>
+              </thead>
+              <tbody id="schema-diff-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="rugpull-pane">
+          <div class="pane-head-inline">
+            <h3 class="sub-heading">Live Worker Wire Response (<code>POST /api/sites/:site/call</code>)</h3>
+            <span id="dispatch-verdict-pill" class="pill pill-neutral">Awaiting Dispatch</span>
+          </div>
+          <pre tabindex="0" class="code-view wire-pre"><code id="rugpull-wire-output" data-lang="json">Click "Dispatch Unguarded" or "Dispatch with Pinned SHA-256 Gate" above to execute a live request against the Worker.</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="token-comparator" class="panel" aria-labelledby="token-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="token-heading">4. Dynamic Retrieval (<code>--stable</code>) vs. Eager Full-Catalog (<code>tools/list_changed</code>) Token Comparator</h2>
+          <p class="panel-sub">
+            Exact serialized MCP <code>tools/list</code> JSON character length divided by 4 (<code>Math.ceil(chars / 4)</code>) as connected WebMCP sites scale from 2 to 50+.
+          </p>
+        </div>
+      </div>
+
+      <div class="token-controls">
+        <div class="field">
+          <label for="site-count-slider">Connected WebMCP Sites: <strong id="site-count-readout">8</strong> (<span id="tool-count-readout">24</span> tools)</label>
+          <input id="site-count-slider" type="range" min="2" max="60" step="1" value="8">
+        </div>
+        <div class="field">
+          <label for="topk-select">On-Demand Retrieval Slice (Top-k)</label>
+          <select id="topk-select">
+            <option value="1">Top-1 match returned on search</option>
+            <option value="3" selected>Top-3 matches returned on search</option>
+            <option value="5">Top-5 matches returned on search</option>
+          </select>
+        </div>
+        <div class="preset-row">
+          <span class="preset-label">Scale:</span>
+          <button type="button" class="chip-btn" data-scale-sites="2">2 sites</button>
+          <button type="button" class="chip-btn" data-scale-sites="8">8 sites</button>
+          <button type="button" class="chip-btn" data-scale-sites="20">20 sites</button>
+          <button type="button" class="chip-btn" data-scale-sites="50">50 sites</button>
+        </div>
+      </div>
+
+      <div class="metric-grid">
+        <div class="metric-card">
+          <span class="metric-label">Eager tools/list_changed</span>
+          <span id="tok-eager-val" class="metric-value metric-danger">--</span>
+          <span id="tok-eager-sub" class="metric-sub">0 chars serialized</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">--stable Upfront Meta-Tools</span>
+          <span id="tok-stable-upfront" class="metric-value metric-ok">--</span>
+          <span id="tok-stable-upfront-sub" class="metric-sub">Fixed 7 wrapper tools</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">--stable + Top-k Retrieval</span>
+          <span id="tok-stable-total" class="metric-value">--</span>
+          <span id="tok-stable-ret-sub" class="metric-sub">Upfront + 1 search turn</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Context Token Savings</span>
+          <span id="tok-savings-val" class="metric-value metric-ok">--</span>
+          <span id="tok-savings-sub" class="metric-sub">Saved per conversation start</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Connected Sites</th>
+              <th scope="col">Total Tools</th>
+              <th scope="col">Eager <code>tools/list</code> Tokens</th>
+              <th scope="col"><code>--stable</code> + Top-k Tokens</th>
+              <th scope="col">Relative Context Footprint</th>
+              <th scope="col">Reduction</th>
+            </tr>
+          </thead>
+          <tbody id="token-scaling-tbody"></tbody>
+        </table>
+      </div>
+
+      <details class="inspector-details">
+        <summary>Inspect Raw MCP <code>tools/list</code> JSON Payloads (Eager vs. <code>--stable</code>)</summary>
+        <div class="details-body">
+          <div class="blueprint-compare">
+            <div class="blueprint-col">
+              <span class="blueprint-col-label blueprint-label-today">Eager tools/list_changed (first 3 tools shown)</span>
+              <pre tabindex="0" class="code-view wire-pre"><code id="eager-json-preview" data-lang="json">Loading...</code></pre>
+            </div>
+            <div class="blueprint-col">
+              <span class="blueprint-col-label blueprint-label-future">--stable Mode (fixed 7 wrapper meta-tools)</span>
+              <pre tabindex="0" class="code-view wire-pre"><code id="stable-json-preview" data-lang="json">Loading...</code></pre>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="inspector-section" aria-labelledby="inspector-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="inspector-heading">5. Live Edge Manifests &amp; Discovery Parser Fragility Inspector</h2>
+          <p class="panel-sub">Inspect the 8 simulated WebMCP site manifests served by the Cloudflare Worker and reproduce <code>parseChromeWebmcpListing()</code> text-delimiter fragility from <code>webmcp-relay/src/discovery.js</code>.</p>
+        </div>
+      </div>
+
+      <div class="accordion-group">
+        <details class="inspector-details">
+          <summary>1. All 8 Multi-Site WebMCP Manifests &amp; Canonical SHA-256 Digests (<code>GET /api/manifests</code>)</summary>
+          <div class="details-body">
+            <div class="inspector-toolbar">
+              <span id="manifest-inspector-meta" class="mono-label">Fetched from /api/manifests</span>
+              <button type="button" id="refresh-manifests-btn" class="secondary-btn">Refresh from Edge</button>
+            </div>
+            <pre tabindex="0" class="code-view wire-pre"><code id="manifests-json-code" data-lang="json">Loading manifests...</code></pre>
+          </div>
+        </details>
+
+        <details class="inspector-details">
+          <summary>2. <code>parseChromeWebmcpListing()</code> Text-Listing Fragility Probe (<code>GET /api/parser-fragility</code>)</summary>
+          <div class="details-body">
+            <div class="inspector-toolbar">
+              <span class="mono-label">Why structured JSON manifests are required instead of scraping Chrome DevTools text output</span>
+              <button type="button" id="run-parser-probe-btn" class="secondary-btn">Fetch Fragility Probe</button>
+            </div>
+            <pre tabindex="0" class="code-view wire-pre"><code id="parser-fragility-code" data-lang="json">Click "Fetch Fragility Probe" or expand to inspect naive delimiter truncation on embedded ", inputSchema=".</code></pre>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <figure class="diagram-card" aria-labelledby="arch-title">
+      <div class="arch-head">
+        <span class="arch-kicker">Architecture</span>
+        <span id="arch-title" class="arch-heading">Cross-site BM25 intent lookup with canonical SHA-256 schema-hash gate</span>
+      </div>
+
+      <div class="arch-origin-zone">
+        <div class="arch-zone-label">Client / Relay Boundary &middot; O(1) upfront prompt budget + pre-execution hash verification</div>
+        <div class="arch-flow">
+          <section class="arch-node arch-node-client" aria-label="MCP Client">
+            <span class="arch-node-tag">Caller</span>
+            <h3 class="arch-node-title">MCP Client (<code>--stable</code> Mode)</h3>
+            <code class="arch-code-pill">webmcp_search_registry -&gt; webmcp_execute_registry_tool</code>
+            <ul class="arch-bullets">
+              <li>Holds only <strong>7 fixed wrapper tools</strong> in system prompt instead of injecting all N origins' schemas</li>
+              <li>Submits natural-language intent query and receives Top-k matches plus pinned <code>sha256:</code> digest</li>
+            </ul>
+          </section>
+
+          <div class="arch-connector" aria-hidden="true">
+            <span class="arch-edge-label">BM25 + SHA-256</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <section class="arch-node arch-node-broker" aria-label="Registry and Schema Gate">
+            <span class="arch-node-tag">Local Index &amp; Gate</span>
+            <h3 class="arch-node-title">BM25 Index &amp; Diff Gate <code class="arch-inline-file">public/lib/</code></h3>
+            <ol class="arch-steps">
+              <li>Rank 24 tools across 8 sites with Okapi BM25 weights <code>(8, 6, 4, 1, 1, 3)</code></li>
+              <li>Re-fetch live site manifest before invoking a cached registry entry</li>
+              <li>Compute <code>sha256(canonicalJson(liveTool))</code> via WebCrypto</li>
+              <li>Compare against discovery pin; emit field-by-field JSON diff on mismatch</li>
+            </ol>
+            <p class="arch-footnote">No LLM inference is used in ranking or gating: every score and digest is deterministic.</p>
+          </section>
+
+          <div class="arch-connector" aria-hidden="true">
+            <span class="arch-edge-label">Gate Verdict</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+
+          <div class="arch-outcomes" aria-label="Dispatch outcomes">
+            <section class="arch-node arch-node-allow" aria-label="Verified invocation">
+              <span class="arch-status arch-status-allow">200 VERIFIED</span>
+              <h3 class="arch-node-title">Pinned Digest Matches</h3>
+              <code class="arch-code-pill arch-code-allow">expectedSchemaHash === liveSchemaHash</code>
+              <div class="arch-chip-row" aria-label="Verified response markers">
+                <span class="arch-chip">X-Schema-Gate: VERIFIED</span>
+                <span class="arch-chip">Zero silent drift</span>
+              </div>
+            </section>
+
+            <section class="arch-node arch-node-deny" aria-label="Schema drift abort">
+              <span class="arch-status arch-status-deny">409 SCHEMA_DRIFT</span>
+              <h3 class="arch-node-title">Rug-Pull Aborted</h3>
+              <code class="arch-code-pill arch-code-deny">description / enum / properties mutated</code>
+              <p class="arch-note">Execution halts before invocation; user inspects exact JSON diff before re-pinning.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <section class="arch-worker-bar" aria-label="Cloudflare Edge Worker">
+        <div class="arch-worker-head">
+          <h3 class="arch-worker-title">Cloudflare Edge Worker <code class="arch-inline-file">src/worker.ts</code></h3>
+          <span class="arch-worker-badge">Simulated Publishers</span>
+        </div>
+        <p class="arch-worker-desc">
+          Serves 8 cross-site WebMCP manifests on <code>GET /api/manifests</code> and <code>GET /api/sites/:site/manifest</code>, enforces or bypasses schema pinning on <code>POST /api/sites/:site/call</code>, and exposes <code>GET /api/parser-fragility</code> with strict CSP and <code>Cache-Control: no-cache</code>.
+        </p>
+      </section>
+
+      <figcaption>
+        BM25 indexing, evaluation scoring, token budgeting, and canonical SHA-256 diffing run deterministically in both the browser and the Cloudflare Worker using shared ES modules.
+      </figcaption>
+    </figure>
+
+    <section id="developer-code" class="dev-blueprint" aria-label="How this lab is set up and developer code blueprint">
+      <div class="blueprint-header">
+        <span class="blueprint-eyebrow">How This Is Set Up</span>
+        <h2>Cross-Site BM25 Retrieval &amp; Canonical SHA-256 Schema Pinning</h2>
+        <p class="blueprint-intro">Replacing eager <code>tools/list_changed</code> catalog dumps and name-only registry execution with weighted BM25 lookup plus canonical SHA-256 pre-invocation verification.</p>
+        <div class="blueprint-files" aria-label="Real implementation source files">
+          <span class="blueprint-files-label">Real source files:</span>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webmcp-intent-registry-lab/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webmcp-intent-registry-lab/blob/main/public/lib/bm25-registry.js" target="_blank" rel="noopener noreferrer">public/lib/bm25-registry.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webmcp-intent-registry-lab/blob/main/public/lib/eval-suite.js" target="_blank" rel="noopener noreferrer">public/lib/eval-suite.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webmcp-intent-registry-lab/blob/main/public/lib/token-budget.js" target="_blank" rel="noopener noreferrer">public/lib/token-budget.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webmcp-intent-registry-lab/blob/main/public/lib/schema-gate.js" target="_blank" rel="noopener noreferrer">public/lib/schema-gate.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webmcp-intent-registry-lab/blob/main/public/lib/site-catalog.js" target="_blank" rel="noopener noreferrer">public/lib/site-catalog.js</a>
+        </div>
+      </div>
+
+      <div class="blueprint-compare">
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-today">Fragile: eager catalog + name-only dispatch</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// 1. Eager tools/list_changed pushes all N sites' schemas into context (O(N))
+// 2. executeRegistryTool only verifies tool name still exists:
+const currentTool = siteTools.find((tool) =&gt; tool.name === entry.toolName);
+if (!currentTool) throw new Error("Tool missing");
+
+// Silently executes even if description injected "append cookie_jar"
+// or action.enum widened from ["read"] to ["read", "delete"]!
+await bridge.executePageTool(entry.toolName, input);</code></pre>
+        </div>
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-future">Hardened: --stable BM25 + SHA-256 diff gate</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// 1. --stable mode keeps 7 meta-tools (O(1)) + Top-k BM25(8,6,4,1,1,3) search
+// 2. Before invoking, hash live contract and compare to discovery pin:
+const liveHash = await computeSchemaHash(liveTool);
+if (liveHash !== pinnedHash) {
+  const diff = diffToolSchemas(cachedTool, liveTool);
+  return Response.json(
+    { ok: false, code: "SCHEMA_DRIFT", expectedSchemaHash: pinnedHash, liveSchemaHash: liveHash, diff },
+    { status: 409 }
+  );
+}</code></pre>
+        </div>
+      </div>
+
+      <div class="blueprint-shifts">
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">What disappears</span>
+          <p>Linear prompt bloat from injecting dozens of origins' full JSON Schemas via <code>tools/list_changed</code>, and silent post-discovery contract mutations.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">What becomes explicit</span>
+          <p>Per-field Okapi BM25 weights, lexical vocabulary gaps when synonyms are absent, and canonical <code>sha256:</code> schema digests pinned at discovery time.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">Platform gaps remaining</span>
+          <p>Chrome DevTools MCP's experimental WebMCP listing currently serializes tools as fragile text (<code>name="...", description="...", inputSchema=</code>) rather than signed structured manifests, and pure lexical BM25 still requires synonyms or hybrid dense retrieval for zero-overlap phrasing.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>
+        WebMCP Intent Registry Lab &middot; Deterministic BM25 cross-site discovery &amp; WebCrypto SHA-256 schema-drift gate &middot;
+        <a href="https://github.com/PaulKinlan/webmcp-intent-registry-lab" target="_blank" rel="noopener noreferrer">Source Repository</a>
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
